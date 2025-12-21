@@ -1,0 +1,27 @@
+[tool.poetry]
+name = "spotify_history"
+version = "0.0.0"
+description = "Script to parse and display full Spotify listening history."
+authors = []
+include = [
+    "spotify_history/py.typed"
+]
+
+[tool.poetry.dependencies]
+python = ">=3.9,<3.12"
+click = "*"
+rich = "^13.3"
+matplotlib = "*"
+pydantic = "^1.10"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "*"
+pre_commit = "*"
+mypy = "*"
+
+[tool.poetry.scripts]
+spotify-history = "spotify_history.cli:main"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
