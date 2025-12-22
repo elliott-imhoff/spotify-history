@@ -14,6 +14,7 @@ import click
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
+from matplotlib import cm
 from pydantic import BaseModel, Field, validator
 from rich.console import Console
 from rich.table import Table
@@ -368,6 +369,11 @@ def _plot_time_series(
     - `fname`: filename for the saved PNG
     """
     fig, ax = plt.subplots(figsize=(14, 10))
+
+    # N distinct colors
+    colors = cm.get_cmap("tab20").colors  # type: ignore
+    ax.set_prop_cycle(color=colors)
+
     all_dates = []
     for dates, values, label in zip(dates_list, values_list, labels):
         if not dates:
