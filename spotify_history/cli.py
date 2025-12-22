@@ -379,7 +379,7 @@ def _plot_time_series(
         min_date = min(all_dates)
         max_date = max(all_dates)
         span_days = (max_date - min_date).days
-        pad_days = max(180, int(span_days * 0.05))
+        pad_days = int(span_days * 0.05)
         ax.set_xlim(
             min_date - timedelta(days=pad_days), max_date + timedelta(days=pad_days)  # type: ignore
         )
