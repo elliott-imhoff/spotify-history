@@ -1,10 +1,10 @@
-# spotify_history
+# Spotify History
 
-``spotify_history``: Script to parse and display full Spotify listening history.
+Script to parse and display full Spotify listening history.
 
 ## Installation 
 
-1) Install [pyenv](https://github.com/SenteraLLC/install-instructions/blob/master/pyenv.md) and [poetry](https://python-poetry.org/docs/#installation)
+1) Install [pyenv](https://github.com/pyenv/pyenv) and [poetry](https://python-poetry.org/docs/#installation)
 2) Install package
 
         pyenv install $(cat .python-version)
@@ -28,11 +28,11 @@ Once you have downloaded your Spotify history, run `poetry run spotify-history` 
 - **Top Albums table**: shows album name, artist, total plays, and total listening time (minutes).
 - **Yearly summary table**: a compact table showing total plays and total listening time per year.
 
-You can also optionally generate cumulative plots to the `plots/` directory. Plots are cumulative series over time for the top K items.
+You can also optionally generate plots with your cumulative listening history in the `plots/` subdirectory.
 
 #### CLI Args
 
-Run ``spotify-history --help`` to view all available flags, arguments, and filters. Major options:
+Run ``poetry run spotify-history --help`` to view all available flags, arguments, and filters. Major options:
 
 - `--top-songs`, `--top-artists`, `--top-albums`: control how many items are shown in the corresponding table (and plots). All four tables are still produced; these flags only change the number of rows shown for each type. All tables and plots will default to top 10 items.
 - `--plot`: when present, saves PNG cumulative plots into the `plots/` subdirectory. These plots show the cumulative listening history over time for each top K item in each category (songs, artists, albums). 
@@ -44,16 +44,16 @@ Run ``spotify-history --help`` to view all available flags, arguments, and filte
 - Show listening history for a specific artist and for a specific year:
 
 ```
-spotify-history --artist "Radiohead" --year 2023
+poetry run spotify-history --artist "Radiohead" --year 2023
 ```
 
 - Show top 20 artists sorted by total listening minutes and create cumulative plots
 
 ```
-spotify-history --top-artists 20 --sort-by minutes --plot
+poetry run spotify-history --top-artists 20 --sort-by minutes --plot
 ```
 
 ### Ignore Artists
 
-If there are any artists that you don't want included in the accumulated results, add the artist name to the IGNORE_ARTISTS
+If there are any artists that you don't want included in the accumulated results, add the artist name to the `IGNORED_ARTISTS`
 list at the top of `cli.py`.
