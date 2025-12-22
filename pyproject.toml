@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "spotify_history"
-version = "0.0.0"
+version = "0.0.1"
 description = "Script to parse and display full Spotify listening history."
 authors = []
 include = [

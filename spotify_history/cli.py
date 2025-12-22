@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-from collections import defaultdict
-from datetime import datetime, timedelta
+from collections import defaultdict, deque
+from datetime import date, datetime, timedelta
 from enum import Enum
 from itertools import accumulate
 from pathlib import Path
@@ -198,7 +198,7 @@ class Aggregator:
 
         console.print(t)
 
-    def create_plot(
+    def create_cumulative_plot(
         self, filtered_artist: str | None = None, filtered_year: int | None = None
     ) -> None:
         """
@@ -235,10 +235,121 @@ class Aggregator:
 
         title = f"Cumulative {self.sort_by.label()} - Top {len(labels)} {self.key_type.label()}"
 
-        _plot_cumulative_series(series_dates, series_vals, labels, title, ylabel, fname)
+        _plot_time_series(series_dates, series_vals, labels, title, ylabel, fname)
+
+    def create_rolling_plot(
+        self,
+        window_days: int = 30,
+        filtered_artist: str | None = None,
+        filtered_year: int | None = None,
+    ) -> None:
+        """
+        Create and save rolling-average plots (daily resolution) for the top items.
+
+        Rolling average is computed over daily totals:
+        - sort_by=plays   -> average plays/day over the last `window_days`
+        - sort_by=minutes -> average minutes/day over the last `window_days`
+        """
+        top_plays = self.get_top_plays()
+        series_dates: list[list[datetime]] = []
+        series_vals: list[list[float]] = []
+        labels: list[str] = []
+
+        for key in top_plays:
+            plays = self.grouped_plays[key]
+            if not plays:
+                continue
+
+            daily_dates, daily_values = self._daily_series(plays)
+            roll_dates, roll_vals = self._rolling_average(
+                daily_dates, daily_values, window_days
+            )
+
+            series_dates.append(roll_dates)
+            series_vals.append(roll_vals)
+            labels.append(key[0])
+
+        if self.sort_by == SortBy.MINUTES:
+            ylabel = f"{window_days}-day Rolling Avg (min/day)"
+        else:
+            ylabel = f"{window_days}-day Rolling Avg (plays/day)"
+
+        artist_str = (
+            f"_{filtered_artist.lower().replace(' ', '_')}" if filtered_artist else ""
+        )
+        year_str = f"_{filtered_year}" if filtered_year else ""
+        fname = (
+            f"top_{len(labels)}_{self.key_type.value}_rolling_{window_days}d_{self.sort_by}"
+            f"{artist_str}{year_str}.png"
+        )
+
+        title = (
+            f"{window_days}-day Rolling Avg {self.sort_by.label()} - "
+            f"Top {len(labels)} {self.key_type.label()}"
+        )
+
+        _plot_time_series(series_dates, series_vals, labels, title, ylabel, fname)
+
+    def _daily_series(self, plays: list[Play]) -> tuple[list[datetime], list[float]]:
+        """
+        Convert a list of plays into a contiguous daily time series (daily totals).
+
+        Returns:
+          - dates: list[datetime] (one per day)
+          - values: list[float] (daily total plays or minutes)
+        """
+        plays.sort(key=lambda p: p.played_at)
+        by_day: dict[date, float] = defaultdict(float)
+
+        for p in plays:
+            d = p.played_at.date()
+            if self.sort_by == SortBy.MINUTES:
+                by_day[d] += p.minutes
+            else:
+                by_day[d] += 1.0
+
+        min_day = min(by_day.keys())
+        max_day = max(by_day.keys())
+        n_days = (max_day - min_day).days
+
+        dates: list[datetime] = []
+        values: list[float] = []
+        for i in range(n_days + 1):
+            day = min_day + timedelta(days=i)
+            dates.append(datetime.combine(day, datetime.min.time()))
+            values.append(by_day.get(day, 0.0))
+
+        return dates, values
+
+    @staticmethod
+    def _rolling_average(
+        dates: list[datetime], values: list[float], window_days: int
+    ) -> tuple[list[datetime], list[float]]:
+        """
+        Compute simple trailing rolling average over `window_days` on a daily series.
+
+        For the first (window_days-1) points, uses the average over the available prefix.
+        """
+        if window_days <= 1:
+            return dates, values
+
+        q: deque[float] = deque()
+        running_sum = 0.0
+        out: list[float] = []
+
+        for i, v in enumerate(values):
+            q.append(v)
+            running_sum += v
+
+            if len(q) > window_days:
+                running_sum -= q.popleft()
+
+            out.append(running_sum / window_days)
+
+        return dates, out
 
 
-def _plot_cumulative_series(
+def _plot_time_series(
     dates_list: list[list[datetime]],
     values_list: list[list[float]],
     labels: list[str],
@@ -248,11 +359,11 @@ def _plot_cumulative_series(
     out_dir: str = "plots",
 ) -> None:
     """
-    Plot multiple cumulative series and save to `out_dir/fname`.
+    Plot multiple time series and save to `out_dir/fname`.
 
     Parameters:
     - `dates_list`: list of lists of datetime objects
-    - `values_list`: list of lists of numeric cumulative values
+    - `values_list`: list of lists of numeric time series values
     - `ylabel`: label for the y axis
     - `fname`: filename for the saved PNG
     """
@@ -268,7 +379,7 @@ def _plot_cumulative_series(
         min_date = min(all_dates)
         max_date = max(all_dates)
         span_days = (max_date - min_date).days
-        pad_days = max(180, int(span_days * 0.05))
+        pad_days = int(span_days * 0.05)
         ax.set_xlim(
             min_date - timedelta(days=pad_days), max_date + timedelta(days=pad_days)  # type: ignore
         )
@@ -341,10 +452,22 @@ def print_yearly_totals(plays: list[Play], console: Console) -> None:
     help="How many top albums to show (overrides --top)",
 )
 @click.option(
-    "--plot",
+    "--plot-cumulative",
     is_flag=True,
     default=False,
-    help="Generate cumulative listening-time plots for top items (requires matplotlib)",
+    help="Generate cumulative listening-time plots for top items",
+)
+@click.option(
+    "--plot-rolling",
+    is_flag=True,
+    default=False,
+    help="Generate rolling-average listening-time plots for top items",
+)
+@click.option(
+    "--rolling-window",
+    default=30,
+    type=int,
+    help="Window size (in days) for rolling-average plots",
 )
 @click.option(
     "--sort-by",
@@ -364,7 +487,9 @@ def main(
     top_songs: int,
     top_artists: int,
     top_albums: int,
-    plot: bool,
+    plot_cumulative: bool,
+    plot_rolling: bool,
+    rolling_window: int,
     sort_by: str,
     year: int | None,
     artist: str | None,
@@ -395,7 +520,12 @@ def main(
     album_aggregator.print_table(console)
     print_yearly_totals(plays, console)
 
-    if plot:
-        song_aggregator.create_plot(artist, year)
-        artist_aggregator.create_plot(artist, year)
-        album_aggregator.create_plot(artist, year)
+    if plot_cumulative:
+        song_aggregator.create_cumulative_plot(artist, year)
+        artist_aggregator.create_cumulative_plot(artist, year)
+        album_aggregator.create_cumulative_plot(artist, year)
+
+    if plot_rolling:
+        song_aggregator.create_rolling_plot(rolling_window, artist, year)
+        artist_aggregator.create_rolling_plot(rolling_window, artist, year)
+        album_aggregator.create_rolling_plot(rolling_window, artist, year)
