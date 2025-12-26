@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import json
-import os
+import shutil
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -15,6 +16,7 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 from matplotlib import cm
+from matplotlib.figure import Figure
 from pydantic import BaseModel, Field, validator
 from rich.console import Console
 from rich.table import Table
@@ -24,6 +26,9 @@ from rich.table import Table
 IGNORED_ARTISTS = [
     "Cricket Sounds (Loopable)",
     "Organic Nature Sounds",
+    "Zen Sounds",
+    "Everywhere Brown Noise",
+    "White Noise Radiance",
 ]
 
 
@@ -95,7 +100,14 @@ class Play(BaseModel):
 class Aggregator:
     """Aggregate plays by a given key type, compute top items, and produce cumulative plots."""
 
-    def __init__(self, key_type: KeyType, top: int, sort_by: SortBy) -> None:
+    def __init__(
+        self,
+        key_type: KeyType,
+        top: int,
+        sort_by: SortBy,
+        artist: str | None,
+        year: int | None,
+    ) -> None:
         """
         Initialize an Aggregator.
 
@@ -106,6 +118,8 @@ class Aggregator:
         self.key_type = key_type
         self.top = top
         self.sort_by = sort_by
+        self.artist = artist
+        self.year = year
 
         self.play_counter: dict[tuple[str, ...], int] = defaultdict(int)
         self.time_counter: dict[tuple[str, ...], float] = defaultdict(float)
@@ -144,10 +158,16 @@ class Aggregator:
 
     @classmethod
     def from_plays(
-        cls, plays: list[Play], key_type: KeyType, top: int, sort_by: SortBy
+        cls,
+        plays: list[Play],
+        key_type: KeyType,
+        top: int,
+        sort_by: SortBy,
+        artist: str | None,
+        year: int | None,
     ) -> Aggregator:
         """Create an Aggregator and add all `plays` to it."""
-        aggregator = cls(key_type, top, sort_by)
+        aggregator = cls(key_type, top, sort_by, artist, year)
         for play in plays:
             aggregator.add_play(play)
         return aggregator
@@ -159,7 +179,7 @@ class Aggregator:
         self.time_counter[key] += p.minutes
         self.grouped_plays[key].append(p)
 
-    def get_top_plays(self) -> list[tuple[str, ...]]:
+    def get_top_plays(self, number: int | None = None) -> list[tuple[str, ...]]:
         """Return the top keys according to the aggregator's `sort_by` metric."""
         if self.sort_by == SortBy.PLAYS:
             items = sorted(
@@ -173,12 +193,15 @@ class Aggregator:
                 key=lambda kv: (kv[1], self.play_counter[kv[0]]),
                 reverse=True,
             )
-        return [key for key, _ in items[: self.top]]
+
+        number = number or self.top
+        return [key for key, _ in items[:number]]
 
     def print_table(self, console: Console) -> None:
         """Render a Rich table of the top items and print it to `console`."""
+        year_str = f"{self.year} - " if self.year else ""
         t = Table(
-            title=f"Top {self.top} {self.key_type.label()} by {self.sort_by.label()}"
+            title=f"{year_str}Top {self.top} {self.key_type.label()} by {self.sort_by.label()}"
         )
         t.add_column("Rank", style="bold")
         if self.key_type == KeyType.SONGS:
@@ -199,9 +222,17 @@ class Aggregator:
 
         console.print(t)
 
-    def create_cumulative_plot(
-        self, filtered_artist: str | None = None, filtered_year: int | None = None
-    ) -> None:
+    def create_plot(self, plot_type: str, window_size: int = 30) -> tuple[Figure, Path]:
+        """Create either type of plot, as identified by plot_type."""
+        year_str = str(self.year) if self.year else "all_time"
+        p = Path("plots") / plot_type / f"{year_str}_{self.key_type.value}.png"
+
+        if plot_type == "rolling":
+            return self.create_rolling_plot(window_size), p
+        else:
+            return self.create_cumulative_plot(), p
+
+    def create_cumulative_plot(self) -> Figure:
         """
         Create and save cumulative plots for the top items.
 
@@ -227,23 +258,13 @@ class Aggregator:
             labels.append(key[0])
 
         ylabel = f"Cumulative {self.sort_by.label()}"
-
-        artist_str = (
-            f"_{filtered_artist.lower().replace(' ', '_')}" if filtered_artist else ""
-        )
-        year_str = f"_{filtered_year}" if filtered_year else ""
-        fname = f"top_{len(labels)}_{self.key_type.value}_cumulative_{self.sort_by}{artist_str}{year_str}.png"
-
         title = f"Cumulative {self.sort_by.label()} - Top {len(labels)} {self.key_type.label()}"
-
-        _plot_time_series(series_dates, series_vals, labels, title, ylabel, fname)
+        return self._plot_time_series(series_dates, series_vals, labels, title, ylabel)
 
     def create_rolling_plot(
         self,
-        window_days: int = 30,
-        filtered_artist: str | None = None,
-        filtered_year: int | None = None,
-    ) -> None:
+        window_size: int = 30,
+    ) -> Figure:
         """
         Create and save rolling-average plots (daily resolution) for the top items.
 
@@ -263,7 +284,7 @@ class Aggregator:
 
             daily_dates, daily_values = self._daily_series(plays)
             roll_dates, roll_vals = self._rolling_average(
-                daily_dates, daily_values, window_days
+                daily_dates, daily_values, window_size
             )
 
             series_dates.append(roll_dates)
@@ -271,25 +292,16 @@ class Aggregator:
             labels.append(key[0])
 
         if self.sort_by == SortBy.MINUTES:
-            ylabel = f"{window_days}-day Rolling Avg (min/day)"
+            ylabel = f"{window_size}-day Rolling Avg (min/day)"
         else:
-            ylabel = f"{window_days}-day Rolling Avg (plays/day)"
-
-        artist_str = (
-            f"_{filtered_artist.lower().replace(' ', '_')}" if filtered_artist else ""
-        )
-        year_str = f"_{filtered_year}" if filtered_year else ""
-        fname = (
-            f"top_{len(labels)}_{self.key_type.value}_rolling_{window_days}d_{self.sort_by}"
-            f"{artist_str}{year_str}.png"
-        )
+            ylabel = f"{window_size}-day Rolling Avg (plays/day)"
 
         title = (
-            f"{window_days}-day Rolling Avg {self.sort_by.label()} - "
+            f"{window_size}-day Rolling Avg {self.sort_by.label()} - "
             f"Top {len(labels)} {self.key_type.label()}"
         )
 
-        _plot_time_series(series_dates, series_vals, labels, title, ylabel, fname)
+        return self._plot_time_series(series_dates, series_vals, labels, title, ylabel)
 
     def _daily_series(self, plays: list[Play]) -> tuple[list[datetime], list[float]]:
         """
@@ -349,59 +361,77 @@ class Aggregator:
 
         return dates, out
 
+    @staticmethod
+    def _plot_time_series(
+        dates_list: list[list[datetime]],
+        values_list: list[list[float]],
+        labels: list[str],
+        title: str,
+        ylabel: str,
+    ) -> Figure:
+        """
+        Plot multiple time series and save to `out_dir/fname`.
 
-def _plot_time_series(
-    dates_list: list[list[datetime]],
-    values_list: list[list[float]],
-    labels: list[str],
-    title: str,
-    ylabel: str,
-    fname: str,
-    out_dir: str = "plots",
-) -> None:
-    """
-    Plot multiple time series and save to `out_dir/fname`.
+        Parameters:
+        - `dates_list`: list of lists of datetime objects
+        - `values_list`: list of lists of numeric time series values
+        - `ylabel`: label for the y axis
+        - `fname`: filename for the saved PNG
+        """
+        fig, ax = plt.subplots(figsize=(14, 10))
 
-    Parameters:
-    - `dates_list`: list of lists of datetime objects
-    - `values_list`: list of lists of numeric time series values
-    - `ylabel`: label for the y axis
-    - `fname`: filename for the saved PNG
-    """
-    fig, ax = plt.subplots(figsize=(14, 10))
+        # N distinct colors
+        colors = cm.get_cmap("tab20").colors  # type: ignore
+        ax.set_prop_cycle(color=colors)
 
-    # N distinct colors
-    colors = cm.get_cmap("tab20").colors  # type: ignore
-    ax.set_prop_cycle(color=colors)
+        all_dates = []
+        for dates, values, label in zip(dates_list, values_list, labels):
+            if not dates:
+                continue
+            ax.plot(dates, values, label=label)  # type: ignore
+            all_dates.extend(dates)
 
-    all_dates = []
-    for dates, values, label in zip(dates_list, values_list, labels):
-        if not dates:
-            continue
-        ax.plot(dates, values, label=label)  # type: ignore
-        all_dates.extend(dates)
+        if all_dates:
+            min_date = min(all_dates)
+            max_date = max(all_dates)
+            span_days = (max_date - min_date).days
+            pad_days = int(span_days * 0.05)
+            ax.set_xlim(
+                min_date - timedelta(days=pad_days), max_date + timedelta(days=pad_days)  # type: ignore
+            )
 
-    if all_dates:
-        min_date = min(all_dates)
-        max_date = max(all_dates)
-        span_days = (max_date - min_date).days
-        pad_days = int(span_days * 0.05)
-        ax.set_xlim(
-            min_date - timedelta(days=pad_days), max_date + timedelta(days=pad_days)  # type: ignore
-        )
+        ax.set_title(title)
+        ax.set_ylabel(ylabel)
+        x_locator = mdates.AutoDateLocator(minticks=6, maxticks=20)  # type: ignore
+        ax.xaxis.set_major_locator(x_locator)
+        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(x_locator))  # type: ignore
+        ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=10))
+        # ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), fontsize="small")
+        ax.legend(fontsize="small")
+        # fig.subplots_adjust(left=0.06, right=0.94)
+        return fig
 
-    ax.set_title(title)
-    ax.set_ylabel(ylabel)
-    x_locator = mdates.AutoDateLocator(minticks=6, maxticks=20)  # type: ignore
-    ax.xaxis.set_major_locator(x_locator)
-    ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(x_locator))  # type: ignore
-    ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=10))
-    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), fontsize="small")
-    fig.subplots_adjust(left=0.06, right=0.94)
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, fname)
-    fig.savefig(path, bbox_inches="tight")
-    plt.close(fig)
+    def save_csv(self, output_dir: Path, item_count: int) -> None:
+        """Save csv of top N items to file."""
+        top_plays = self.get_top_plays(item_count)
+
+        field_names = ["Rank"]
+        if self.key_type == KeyType.SONGS:
+            field_names.append("Song")
+        elif self.key_type == KeyType.ALBUMS:
+            field_names.append("Album")
+        field_names.extend(["Artist", "Plays", "Total Time (min)"])
+
+        year_str = str(self.year) if self.year else "all_time"
+        p = output_dir / "csvs" / f"{year_str}_{self.key_type.value}.csv"
+        p.parent.mkdir(exist_ok=True, parents=True)
+        with open(p, "w") as f:
+            writer = csv.writer(f)
+            writer.writerow(field_names)
+            for i, key in enumerate(top_plays, start=1):
+                count = self.play_counter[key]
+                mins = self.time_counter[key]
+                writer.writerow([str(i), *key, str(count), str(int(mins))])
 
 
 def print_yearly_totals(plays: list[Play], console: Console) -> None:
@@ -438,100 +468,101 @@ def print_yearly_totals(plays: list[Play], console: Console) -> None:
 
 
 @click.command()
+@click.option(
+    "--summarize",
+    type=click.Choice(["songs", "albums", "artists", "all"]),
+    default="all",
+)
 @click.option("--data-dir", default="data", help="Path to data directory")
-@click.option(
-    "--top-songs",
-    default=10,
-    type=int,
-    help="How many top songs to show (overrides --top)",
-)
-@click.option(
-    "--top-artists",
-    default=10,
-    type=int,
-    help="How many top artists to show (overrides --top)",
-)
-@click.option(
-    "--top-albums",
-    default=10,
-    type=int,
-    help="How many top albums to show (overrides --top)",
-)
-@click.option(
-    "--plot-cumulative",
-    is_flag=True,
-    default=False,
-    help="Generate cumulative listening-time plots for top items",
-)
-@click.option(
-    "--plot-rolling",
-    is_flag=True,
-    default=False,
-    help="Generate rolling-average listening-time plots for top items",
-)
-@click.option(
-    "--rolling-window",
-    default=30,
-    type=int,
-    help="Window size (in days) for rolling-average plots",
-)
+@click.option("--top", type=int, default=10)
+@click.option("--artist")
+@click.option("--year")
 @click.option(
     "--sort-by",
     type=click.Choice(["plays", "minutes"]),
     default="plays",
     help="Primary sort metric for tables and plots",
 )
+@click.option("--plot", type=click.Choice(["rolling", "cumulative", "all"]))
 @click.option(
-    "--year",
-    default=None,
+    "--rolling-window",
+    default=30,
     type=int,
-    help="Only include plays from this year (e.g. 2023)",
+    help="Window size (in days) for rolling-average plots",
 )
-@click.option("--artist", default=None, help="Only include plays from this artist")
+@click.option("--export", is_flag=True)
+@click.option("--csv-num-items", type=int, default=1000)
 def main(
+    summarize: str,
     data_dir: str,
-    top_songs: int,
-    top_artists: int,
-    top_albums: int,
-    plot_cumulative: bool,
-    plot_rolling: bool,
-    rolling_window: int,
-    sort_by: str,
-    year: int | None,
+    top: int,
     artist: str | None,
+    year: str | None,
+    sort_by: str,
+    plot: str,
+    rolling_window: int,
+    export: bool,
+    csv_num_items: int,
 ) -> None:
     """
-    CLI entrypoint: parse args, compute aggregations, and print results.
+    Summarize spotify history.
 
-    Reads Spotify 'plays' from `data_dir`, computes and displays top lists,
-    and optionally produces plots.
+    Main CLI function.
     """
     sort_by_enum = SortBy(sort_by)
-
-    plays = Aggregator.parse_plays(data_dir, artist=artist, year=year)
-
-    song_aggregator = Aggregator.from_plays(
-        plays, KeyType.SONGS, top_songs, sort_by_enum
-    )
-    album_aggregator = Aggregator.from_plays(
-        plays, KeyType.ALBUMS, top_albums, sort_by_enum
-    )
-    artist_aggregator = Aggregator.from_plays(
-        plays, KeyType.ARTISTS, top_artists, sort_by_enum
-    )
-
     console = Console()
-    song_aggregator.print_table(console)
-    artist_aggregator.print_table(console)
-    album_aggregator.print_table(console)
-    print_yearly_totals(plays, console)
 
-    if plot_cumulative:
-        song_aggregator.create_cumulative_plot(artist, year)
-        artist_aggregator.create_cumulative_plot(artist, year)
-        album_aggregator.create_cumulative_plot(artist, year)
+    # TODO: Add datetime
+    export_path = Path("exports")
+    if export_path.exists():
+        shutil.rmtree(export_path)
 
-    if plot_rolling:
-        song_aggregator.create_rolling_plot(rolling_window, artist, year)
-        artist_aggregator.create_rolling_plot(rolling_window, artist, year)
-        album_aggregator.create_rolling_plot(rolling_window, artist, year)
+    if summarize == "all":
+        key_types = [KeyType.ARTISTS, KeyType.ALBUMS, KeyType.SONGS]
+    else:
+        key_types = [KeyType[summarize.upper()]]
+
+    plays = Aggregator.parse_plays(data_dir, artist=artist)
+
+    years: list[int] | list[None]
+    if year == "all":
+        years = sorted(list(set([p.played_at.year for p in plays])))
+    elif year is not None:
+        years = [int(year)]
+    else:
+        years = [None]
+
+    if plot == "all" or export:
+        plots = ["cumulative", "rolling"]
+    elif plot:
+        plots = [plot]
+    else:
+        plots = []
+
+    for key_type in key_types:
+        for y in years:
+            if year is not None:
+                filtered_plays = [p for p in plays if p.played_at.year == y]
+            else:
+                filtered_plays = plays
+
+            aggregator = Aggregator.from_plays(
+                filtered_plays, key_type, top, sort_by_enum, artist, y
+            )
+            aggregator.print_table(console)
+
+            for plot_type in plots:
+                figure, output_path = aggregator.create_plot(plot_type, rolling_window)
+                if export:
+                    full_path = export_path / output_path
+                    full_path.parent.mkdir(exist_ok=True, parents=True)
+                    figure.savefig(full_path, bbox_inches="tight")
+                    plt.close(figure)
+
+                    aggregator.save_csv(export_path, csv_num_items)
+
+    if year == "all" or year is None:
+        print_yearly_totals(plays, console)
+
+    if plot and not export:
+        plt.show()

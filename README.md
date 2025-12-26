@@ -35,30 +35,31 @@ over time.
 
 Run ``poetry run spotify-history --help`` to view all available flags, arguments, and filters. Major options:
 
-- `--top-songs`, `--top-artists`, `--top-albums`: control how many items are shown in the corresponding table (and plots). All four tables are still produced; these flags only change the number of rows shown for each type. All tables and plots will default to top 10 items.
-- `--sort-by`: (`plays` or `minutes`): determines the primary metric used to select and order top items and controls whether plots show cumulative plays or cumulative minutes. Default is number of plays.
-- `--artist` and `--year`: filter the source plays to include only the provided artist or year (both filters can be combined).
-- `--plot-cumulative`: when present, saves PNG cumulative plots into the `plots/` subdirectory. These plots show the cumulative listening history over time for each top K item in each category (songs, artists, albums). 
-- `--plot-rolling`: when present, saves PNG rolling plots into the `plots/` subdirectory. These plots show the rolling
-window averages over time for each top K item in each category.
-- `--rolling-window`: change the rolling window average. Defaults to 30 days. Higher numbers will smooth out noise (good
-for longer timeframes) while smaller numbers will show more details (good for shorter timeframes)
+- `--summarize`: one of `songs`, `albums`, `artists`, or `all` (default). Controls which grouping(s) to summarize.
+- `--top`: number of top items to show per table/plot (default `10`).
+- `--data-dir`: path to the directory containing the Spotify JSON files (default `data`).
+- `--sort-by`: (`plays` or `minutes`) determines the primary metric used to select and order top items and sets the plot y-axis units (default `plays`).
+- `--artist` and `--year`: filter the source plays to include only the provided artist or year (both filters can be combined). Use `--year all` to summarize every year into separate tables/plots. 
+- `--plot`: choose `rolling`, `cumulative`, or `all` to generate the corresponding plots.
+- `--rolling-window`: window size in days for rolling-average plots (default `30`).
+- `--export`: when present, save generated plots and CSV exports into an `exports/` directory instead of showing plots interactively.
+- `--csv-num-items`: how many items to include in exported CSVs (default `1000`).
 
-### Examples
+#### Examples
 
-- Show listening history for a specific artist and year and create cumulative plot:
-
-```
-poetry run spotify-history --artist "Radiohead" --year 2023 --plot-cumulative
-```
-
-- Show top 20 artists sorted by total listening minutes and create rolling plots:
+-- Show listening history for a specific artist and year and create rolling plot:
 
 ```
-poetry run spotify-history --top-artists 20 --sort-by minutes --plot-rolling --rolling-window 90
+poetry run spotify-history --artist "Radiohead" --year 2023 --plot rolling
 ```
 
-### Ignore Artists
+- Show top 20 artists sorted by total listening minutes and create cumulative plots:
+
+```
+poetry run spotify-history --summarize artists --top 20 --sort-by minutes --plot cumulative
+```
+
+#### Ignore Artists
 
 If there are any artists that you don't want included in the accumulated results, add the artist name to 
 the `IGNORED_ARTISTS` list at the top of `cli.py`.

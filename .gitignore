@@ -5,4 +5,5 @@ __pycache__/
 _build/
 .DS_Store
 .vscode/
-plots/
+exports/
+data*/
